@@ -1,0 +1,8 @@
+               precision    recall  f1-score   support
+
+       Normal       0.80      0.80      0.80        10
+Schizophrenia       0.82      0.82      0.82        11
+
+     accuracy                           0.81        21
+    macro avg       0.81      0.81      0.81        21
+ weighted avg       0.81      0.81      0.81        21

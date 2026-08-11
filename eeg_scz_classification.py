@@ -34,6 +34,15 @@ you should add standard preprocessing (bandpass filter, notch filter,
 ICA-based artifact removal, e.g. via MNE-Python) before feature extraction.
 ================================================================================
 """
+import logging
+
+logging.basicConfig(
+    filename="random_forest_log.txt",
+    level=logging.INFO,
+    format="%(asctime)s - %(levelname)s - %(message)s"
+)
+
+logger = logging.getLogger(__name__)
 
 import warnings
 warnings.filterwarnings("ignore")
@@ -418,6 +427,10 @@ def train_and_evaluate_rf(X, y, feature_set_name, param_grid=None, cv_folds=10):
     X_train_scaled = scaler.fit_transform(X_train)
     X_test_scaled = scaler.transform(X_test)
 
+    logger.info(f"Starting Random Forest classification for feature set: {feature_set_name}")
+    logger.info(f"Feature set shape: {X.shape}")
+    logger.info(f"Cross-validation folds: {cv_folds}")
+
     cv = StratifiedKFold(n_splits=cv_folds, shuffle=True, random_state=RANDOM_STATE)
     grid = GridSearchCV(
         RandomForestClassifier(random_state=RANDOM_STATE),
@@ -426,11 +439,36 @@ def train_and_evaluate_rf(X, y, feature_set_name, param_grid=None, cv_folds=10):
         scoring="roc_auc",
         n_jobs=-1,
     )
+    logger.info(f"Training samples: {X_train.shape}")
+    logger.info(f"Test samples: {X_test.shape}")
+
     grid.fit(X_train_scaled, y_train)
     best_rf = grid.best_estimator_
 
+    logger.info(f"Best parameters: {grid.best_params_}")
+    logger.info(f"Best cross-validation ROC-AUC: {grid.best_score_:.4f}")
+
     y_pred = best_rf.predict(X_test_scaled)
     y_proba = best_rf.predict_proba(X_test_scaled)[:, 1]
+
+    from sklearn.metrics import classification_report, confusion_matrix
+    cm = confusion_matrix(y_test, y_pred)
+
+    logger.info(f"Confusion Matrix:\n{cm}")
+
+    report = classification_report(
+        y_test,
+        y_pred,
+        target_names=["Normal", "Schizophrenia"]
+    )
+
+    logger.info(f"Classification Report:\n{report}")
+
+    report_filename = f"classification_report_{feature_set_name}.txt"
+    with open(report_filename, "w") as f:
+        f.write(report)
+
+    logger.info(f"Classification report saved to: {report_filename}")
 
     results = {
         "feature_set": feature_set_name,
@@ -440,6 +478,11 @@ def train_and_evaluate_rf(X, y, feature_set_name, param_grid=None, cv_folds=10):
         "test_recall": recall_score(y_test, y_pred),
         "test_precision": precision_score(y_test, y_pred),
     }
+    logger.info("Evaluation completed.")
+    logger.info(f"AUC: {results['test_auc']:.4f}")
+    logger.info(f"Accuracy: {results['test_accuracy']:.4f}")
+    logger.info(f"Precision: {results['test_precision']:.4f}")
+    logger.info(f"Recall: {results['test_recall']:.4f}")
 
     return best_rf, scaler, X_train_scaled, X_test_scaled, y_train, y_test, results
 
@@ -493,11 +536,19 @@ def main():
     y_all = pd.Series({sid: labels_dict[sid] for sid in subject_ids})
     print(f"Loaded {len(subject_ids)} subjects "
           f"({sum(y_all == 0)} HC/Norm, {sum(y_all == 1)} SCZ)\n")
+    logger.info(f"Loaded {len(subject_ids)} subjects")
+    logger.info(f"Class distribution: {sum(y_all == 0)} HC/Norm, {sum(y_all == 1)} SCZ")
 
     print("=" * 80)
     print("STEPS 2-5: Feature extraction (time-series, connectivity, network)")
     print("=" * 80)
     feature_tables = assemble_feature_tables(eeg_data)
+    logger.info("Feature extraction completed")
+    for feature_set_name, feature_table in feature_tables.items():
+        logger.info(
+            f"Feature set '{feature_set_name}': "
+            f"{feature_table.shape[0]} subjects, {feature_table.shape[1]} features"
+        )
     print()
 
     print("=" * 80)
@@ -524,6 +575,13 @@ def main():
               f"Accuracy={results['test_accuracy']:.3f} | "
               f"Recall={results['test_recall']:.3f} | "
               f"Precision={results['test_precision']:.3f}")
+        logger.info(
+            f"Completed feature set '{name}': "
+            f"AUC={results['test_auc']:.4f}, "
+            f"Accuracy={results['test_accuracy']:.4f}, "
+            f"Recall={results['test_recall']:.4f}, "
+            f"Precision={results['test_precision']:.4f}"
+        )
 
     print("\n" + "=" * 80)
     print("SUMMARY TABLE (compare to Table 2 in the paper)")
@@ -538,18 +596,22 @@ def main():
     print("=" * 80)
     best_name = summary_df.sort_values("test_auc", ascending=False).iloc[0]["feature_set"]
     print(f"Explaining model trained on: {best_name}")
+    logger.info(f"Best-performing feature set by test AUC: {best_name}")
     best_bundle = trained_models[best_name]
-    
+
     # Optional: ensure output directory exists
-    os.makedirs("/mnt/user-data/outputs", exist_ok=True)
+    os.makedirs("/scz_classification/outputs", exist_ok=True)
     
     explain_with_shap(
         best_bundle["model"], best_bundle["X_train_scaled"],
-        best_bundle["feature_names"], out_path="/mnt/user-data/outputs/shap_summary.png",
+        best_bundle["feature_names"], out_path="/scz_classification/outputs/shap_summary.png",
     )
+    logger.info("SHAP analysis completed")
+    logger.info("SHAP summary plot saved to: /scz_classification/outputs/shap_summary.png")
 
-    summary_df.to_csv("/mnt/user-data/outputs/results_summary.csv", index=False)
-    print("\nResults summary saved to: /mnt/user-data/outputs/results_summary.csv")
+    summary_df.to_csv("/scz_classification/outputs/results_summary.csv", index=False)
+    logger.info("Results summary saved to: /scz_classification/outputs/results_summary.csv")
+    print("\nResults summary saved to: /scz_classification/outputs/results_summary.csv")
 
 
 if __name__ == "__main__":
