@@ -1,0 +1,4 @@
+/.venv/
+/dataset/
+requirements.txt
+scz_classifier.ipynb
